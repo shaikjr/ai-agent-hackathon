@@ -2,134 +2,107 @@ import streamlit as st
 import pickle
 import os
 import pandas as pd
+import numpy as np
 
 # ==========================================================
-#  STEP 1 — AGENT NAME
+#  STEP 1 — PAGE SETUP
 # ==========================================================
-
-st.set_page_config(page_title="AI Agent", layout="centered")
-
-st.title("harshit - AI AGENT")  
-st.write("Enter details below to get prediction")
+st.set_page_config(page_title="Revenue AI Agent", layout="centered")
+st.title("Mahaboob Shaik - REVENUE AI AGENT")  
+st.write("Predicting customer value using Random Forest Regression")
 
 # ==========================================================
 #  STEP 2 — LOAD MODEL + FEATURES
 # ==========================================================
-
+# Path is direct because 'models' is inside your 'app' folder
 MODEL_PATH = "models/model.pkl"
 FEATURE_PATH = "models/features.pkl"
 
-if not os.path.exists(MODEL_PATH):
-    st.error(" Model not found. Please train your model first.")
+@st.cache_resource
+def load_artifacts():
+    if not os.path.exists(MODEL_PATH) or not os.path.exists(FEATURE_PATH):
+        return None, None
+    
+    with open(MODEL_PATH, "rb") as f:
+        model = pickle.load(f)
+    with open(FEATURE_PATH, "rb") as f:
+        features = pickle.load(f)
+    return model, features
+
+model, feature_columns = load_artifacts()
+
+if model is None:
+    st.error("❌ Model files not found in /app/models/. Please check your folder structure.")
     st.stop()
-
-if not os.path.exists(FEATURE_PATH):
-    st.error(" features.pkl not found. Please run training notebook.")
-    st.stop()
-
-# Load model
-with open(MODEL_PATH, "rb") as f:
-    model = pickle.load(f)
-
-# Load feature columns
-with open(FEATURE_PATH, "rb") as f:
-    feature_columns = pickle.load(f)
+else:
+    st.success("✅ AI Model & Features Loaded Successfully!")
 
 # ==========================================================
-#  STEP 3 — INPUT FEATURES (DO NOT CHANGE)
+#  STEP 3 — USER INPUTS (Aligned with your Notebook)
 # ==========================================================
+st.subheader("📊 Customer Details")
 
-st.subheader(" Input Features")
+col1, col2 = st.columns(2)
 
-age = st.number_input("Age", min_value=18, max_value=80, value=30)  
-monthly_spend = st.number_input("Monthly Spend (£)", value=100.0)  
-num_transactions = st.number_input("Number of Transactions", value=10)  
-tenure = st.number_input("Tenure (months)", value=12)  
-last_login = st.number_input("Days Since Last Login", value=5)
+with col1:
+    age = st.number_input("Customer Age", min_value=18, max_value=100, value=25)
+    total_spend = st.number_input("Total Spend to Date (£)", min_value=0.0, value=500.0)
+    num_transactions = st.number_input("Total Transactions", min_value=1, value=10)
+
+with col2:
+    tenure_months = st.number_input("Tenure (Months)", min_value=1, value=12)
+    last_login_days = st.number_input("Days Since Last Login", min_value=0, value=5)
 
 # ==========================================================
-#  STEP 4 — PREDICT BUTTON
+#  STEP 4 — PREDICTION LOGIC
 # ==========================================================
-
-if st.button(" Predict"):
-
+if st.button("🚀 Predict Revenue"):
     try:
-        # ==================================================
-        #  AUTO FEATURE ALIGNMENT (KEY FIX)
-        # ==================================================
-
+        # 1. Create a blank DataFrame with all training columns (handles One-Hot encoding)
         input_df = pd.DataFrame(columns=feature_columns)
-        input_df.loc[0] = 0
+        input_df.loc[0] = 0  # Initialize with zeros
 
-        # Base features
-        if "age" in input_df.columns:
-            input_df["age"] = age
+        # 2. Fill Base Features (Mapping UI names to CSV names)
+        if "age" in input_df.columns: input_df["age"] = age
+        if "total_spend" in input_df.columns: input_df["total_spend"] = total_spend
+        if "num_transactions" in input_df.columns: input_df["num_transactions"] = num_transactions
+        if "tenure_months" in input_df.columns: input_df["tenure_months"] = tenure_months
+        if "last_login_days" in input_df.columns: input_df["last_login_days"] = last_login_days
 
-        if "monthly_spend" in input_df.columns:
-            input_df["monthly_spend"] = monthly_spend
-
-        if "num_transactions" in input_df.columns:
-            input_df["num_transactions"] = num_transactions
-
-        if "tenure_months" in input_df.columns:
-            input_df["tenure_months"] = tenure
-
-        if "last_login_days" in input_df.columns:
-            input_df["last_login_days"] = last_login
-
-        # ==================================================
-        #  FEATURE ENGINEERING (MATCH TRAINING)
-        # ==================================================
-
+        # 3. Calculate Engineered Features (MATCHING YOUR NOTEBOOK LOGIC)
+        # spend_per_transaction
         if "spend_per_transaction" in input_df.columns:
-            input_df["spend_per_transaction"] = monthly_spend / (num_transactions + 1)
-
+            input_df["spend_per_transaction"] = total_spend / (num_transactions + 1)
+        
+        # activity_score
         if "activity_score" in input_df.columns:
-            input_df["activity_score"] = num_transactions / (tenure + 1)
-
+            input_df["activity_score"] = num_transactions / (tenure_months + 1)
+            
+        # engagement_ratio
         if "engagement_ratio" in input_df.columns:
-            input_df["engagement_ratio"] = last_login / (tenure + 1)
+            input_df["engagement_ratio"] = last_login_days / (tenure_months + 1)
 
-        if "high_spender_flag" in input_df.columns:
-            input_df["high_spender_flag"] = int(monthly_spend > 100)
-
-        if "frequent_user_flag" in input_df.columns:
-            input_df["frequent_user_flag"] = int(num_transactions > 10)
-
+        # customer_value_score (The 'Golden' Feature)
         if "customer_value_score" in input_df.columns:
-            input_df["customer_value_score"] = (monthly_spend * num_transactions) / (tenure + 1)
+            input_df["customer_value_score"] = (total_spend * num_transactions) / (tenure_months + 1)
 
-        # Fill missing columns
-        input_df = input_df.fillna(0)
+        # 4. Make Prediction
+        prediction = model.predict(input_df)[0]
 
-        # ==================================================
-        #  STEP 5 — MODEL PREDICTION
-        # ==================================================
+        # ==========================================================
+        #  STEP 5 — RESULTS DISPLAY
+        # ==========================================================
+        st.divider()
+        st.metric(label="Predicted Target Revenue", value=f"£{prediction:,.2f}")
 
-        prediction = model.predict(input_df)
-
-        # ==================================================
-        #  STEP 6 — OUTPUT
-        # ==================================================
-
-        st.success(f"Prediction: {prediction[0]}")
-
-        if prediction[0] == 1:
-            st.error(" High Risk / Negative Outcome")
+        # Business Logic Labels
+        if prediction > 200:
+            st.success("💎 HIGH VALUE LEAD: Recommended for VIP Loyalty Program.")
+        elif prediction > 50:
+            st.info("⭐ POTENTIAL GROWTH: Recommended for targeted email campaign.")
         else:
-            st.success(" Positive Outcome")
-
-        # ==================================================
-        #  CONFIDENCE SCORE
-        # ==================================================
-
-        try:
-            prob = model.predict_proba(input_df)[0][1]
-            confidence = round(prob * 100, 2)
-            st.info(f"Confidence: {confidence}%")
-        except:
-            st.warning(" Confidence not available")
+            st.warning("📉 LOW VALUE: Monitor for churn.")
 
     except Exception as e:
-        st.error(" Prediction failed. Check feature alignment.")
-        st.text(str(e))
+        st.error("🚨 Prediction Error: There is a mismatch between your UI and the Model's expected columns.")
+        st.write(f"Error Details: {e}")
